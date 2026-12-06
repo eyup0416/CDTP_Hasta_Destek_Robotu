@@ -1,0 +1,219 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orta Kat Yerleşimi</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root{--bg:#f3f1ec;--panel:#ffffff;--fg:#1d2126;--mut:#5d6570;--line:#d9d6cf;--acc:#c2185b;--chip:#ecebe6;--lab:#ffffffee;--labfg:#1d2126;--plate:#d9b98a;--dim:.18}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15181c;--panel:#1e2228;--fg:#e9ecef;--mut:#9aa3ad;--line:#333a42;--acc:#f06292;--chip:#262b32;--lab:#1e2228ee;--labfg:#e9ecef;--plate:#7a6247;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#15181c;--panel:#1e2228;--fg:#e9ecef;--mut:#9aa3ad;--line:#333a42;--acc:#f06292;--chip:#262b32;--lab:#1e2228ee;--labfg:#e9ecef;--plate:#7a6247;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:"IBM Plex Sans",system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:14px}
+h1{font-size:19px;margin:0 0 2px}
+.sub{color:var(--mut);font-size:13px;margin:0 0 10px;max-width:90ch}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;align-items:center}
+.bar button{border:1px solid var(--line);background:var(--chip);color:var(--fg);border-radius:999px;padding:5px 11px;font:inherit;font-size:12.5px;cursor:pointer}
+.bar button.on{background:var(--fg);color:var(--bg)}
+.bar .sep{width:1px;height:20px;background:var(--line);margin:0 4px}
+.wrap{display:grid;grid-template-columns:1fr 300px;gap:12px}
+@media (max-width:900px){.wrap{grid-template-columns:1fr}}
+#view{position:relative;height:min(78vh,760px);min-height:420px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel);min-width:0}
+#view canvas{display:block}
+#labels{position:absolute;inset:0;pointer-events:none}
+.L{width:0;height:0;position:relative}
+.L>span{position:absolute;white-space:nowrap;font:600 10.5px/1.15 "IBM Plex Sans",system-ui,sans-serif;background:var(--lab);color:var(--labfg);border:1.5px solid var(--c);border-radius:4px;padding:1px 4px;pointer-events:auto;cursor:pointer}
+.L>span b{color:var(--c)}
+.L.l>span{right:0;transform:translateY(-50%)}
+.L.r>span{left:0;transform:translateY(-50%)}
+.L.c>span{left:0;transform:translate(-50%,-50%)}
+.L.v>span{left:0;top:0;writing-mode:vertical-rl;transform:translateX(-50%) rotate(180deg);transform-origin:center;padding:4px 1px}
+.L.vu>span{left:0;bottom:0;writing-mode:vertical-rl;transform:translateX(-50%) rotate(180deg);padding:4px 1px}
+.L.t>span{left:0;transform:translate(-50%,-50%);border:none;background:none;color:var(--mut);font-weight:700;font-size:12px;pointer-events:none}
+.L.dim>span{opacity:var(--dim)}
+.L.hi>span{outline:2px solid var(--acc);outline-offset:1px}
+aside{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:13px;min-width:0}
+aside h2{font-size:14px;margin:0 0 6px}
+#info .net{font-weight:700;font-size:15px;margin-bottom:6px}
+#info ul{margin:4px 0 8px;padding-left:18px}
+#info li{margin:2px 0}
+.key{display:grid;grid-template-columns:14px 1fr;gap:4px 8px;align-items:center;font-size:12px;margin-top:8px}
+.key i{display:block;width:14px;height:4px;border-radius:2px}
+.note{color:var(--mut);font-size:12px;line-height:1.45}
+</style>
+
+<h1>Orta kat · kuş bakışı bağlantı haritası</h1>
+<p class="sub">Kablolar çizilmedi. Her pinin yanındaki etiket, o pine gelen kablonun diğer ucunu gösteriyor. ⬇ alt kattan gelir, ⬆ üst kattan gelir. "2 uç": aynı Wago deliğine iki jumper birlikte girer. Bir etikete ya da pine tıkla, aynı hattaki her şey yansın.</p>
+<div class="bar" id="bar">
+  <button data-f="all" class="on">Hepsi</button>
+  <button data-f="pow">+12V / GND</button>
+  <button data-f="v33">+3V3</button>
+  <button data-f="v5">+5V</button>
+  <button data-f="sig">Sinyaller</button>
+  <span class="sep"></span>
+  <button id="top" class="on">Üstten</button>
+  <button id="tilt">Eğik</button>
+</div>
+<div class="wrap">
+  <div id="view"><div id="labels"></div></div>
+  <aside>
+    <h2>Seçili hat</h2>
+    <div id="info" class="note">Bir etikete tıkla.</div>
+    <div class="key" id="key"></div>
+    <p class="note" style="margin-top:12px">Yerleşim bir öneridir, ölçekli değildir. ESP32 pin sırası DevKit'in kendi baskısına göredir (USB aşağıda). Shield'de aynı isimli pine tak.  Wago'lar soldan sağa, yukarıdan aşağıya 1, 2, 3, 4 diye numaralı. Delikler her Wago'da soldan 1'den 5'e.</p>
+  </aside>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/renderers/CSS2DRenderer.js"></script>
+<script>
+const COL={v12:'#d32f2f',batt:'#d32f2f',gndp:'#444',gnds:'#444',gnd5:'#444',v33:'#8e5bd6',v5:'#ef8a00',pwm:'#2f74d0',enc:'#1f9a4a',i2c:'#0097a7',ir:'#a0612b',en:'#d81b60',sen:'#78909c',nc:'#9e9e9e'};
+const NETS={
+ v12:{name:'12 V (anahtardan sonra)',grp:'pow',desc:'Anahtardan çıkan 12 V 1. Wago\'ya gelir. İki sürücünün B+ ucu, regülatör (2A sigortadan geçerek) ve voltmetre buradan beslenir.'},
+ batt:{name:'Pil artısı (anahtardan önce)',grp:'pow',desc:'Pilin + kablosu, 7.5A sigorta ve 5A sigorta lehim noktasında birleşir.'},
+ gndp:{name:'GND – 2. Wago',grp:'pow',desc:'Pilin eksisi, iki sürücünün B− ucu, regülatörün IN− ucu. Bütün GND\'ler aslında birbirine bağlıdır.'},
+ gnds:{name:'GND – 4. Wago',grp:'pow',desc:'ESP32 GND (3V3 yanındaki), sürücülerin, enkoderlerin, IMU\'nun ve IR alıcıların GND\'si. Bütün GND\'ler aslında birbirine bağlıdır.'},
+ gnd5:{name:'GND – regülatör çıkışı',grp:'pow',desc:'Regülatörün OUT− ucu → ESP32\'nin GND pini (VIN yanındaki).'},
+ v33:{name:'3.3 V – 3. Wago',grp:'v33',desc:'ESP32\'nin 3V3 pininden çıkar. Sürücülerin VCC\'si, enkoderlerin mavi teli, IMU ve IR alıcılar buradan beslenir.'},
+ v5:{name:'5 V',grp:'v5',desc:'Regülatörün OUT+ ucu (5.0 V\'a ayarlı) → ESP32\'nin VIN pini.'},
+ dock:{name:'Şarj girişi',grp:'v5',desc:'Pogo pinin + ve − kabloları şarj modülünün IN+ / IN− vidalarına girer, 10k ve 18k dirençlerle birlikte.'},
+};
+function sig(id,name,desc,c){NETS[id]={name,grp:'sig',desc,c}}
+sig('d25','Sol sürücü RPWM','ESP32 D25 pini ↔ sol sürücünün RPWM pini (alt kat)');
+sig('d26','Sol sürücü LPWM','ESP32 D26 pini ↔ sol sürücünün LPWM pini (alt kat)');
+sig('d27','Sağ sürücü RPWM','ESP32 D27 pini ↔ sağ sürücünün RPWM pini (alt kat)');
+sig('d14','Sağ sürücü LPWM','ESP32 D14 pini ↔ sağ sürücünün LPWM pini (alt kat)');
+sig('d32','Sol motor enkoder sarı','ESP32 D32 pini ↔ sol motorun sarı teli (alt kat)');
+sig('d33','Sol motor enkoder yeşil','ESP32 D33 pini ↔ sol motorun yeşil teli (alt kat)');
+sig('d18','Sağ motor enkoder sarı','ESP32 D18 pini ↔ sağ motorun sarı teli (alt kat)');
+sig('d19','Sağ motor enkoder yeşil','ESP32 D19 pini ↔ sağ motorun yeşil teli (alt kat)');
+sig('d21','IMU SDA','ESP32 D21 pini ↔ IMU\'nun SDA pini (alt kat)');
+sig('d22','IMU SCL','ESP32 D22 pini ↔ IMU\'nun SCL pini (alt kat)');
+sig('d23','IMU INT (isteğe bağlı)','ESP32 D23 pini ↔ IMU\'nun INT pini (alt kat)');
+sig('d34','Sol IR alıcı','ESP32 D34 pini ↔ sol IR alıcının OUT bacağı (üst kat)');
+sig('d35','Sağ IR alıcı','ESP32 D35 pini ↔ sağ IR alıcının OUT bacağı (üst kat)');
+sig('d4','Acil stop kontrol','ESP32 D4 pini ↔ acil stop butonunun C ucu (üst kat)');
+sig('en','EN birleşimi','Sol sürücünün R_EN ve L_EN kabloları, sağ sürücünün R_EN ve L_EN kabloları (4 kablo, alt kattan) + acil stop butonunun NC ucundan gelen kablo (üst kattan) + 10k direncin bir bacağı. Hepsi birbirine bükülür, üstüne makaron çekilir. 10k direncin diğer bacağı 4. Wago 2. deliğe.');
+sig('vp','Şarj algılama','ESP32 VP pini ↔ 10k ve 18k direncin birleştiği nokta (şarj modülünün yanında)');
+sig('vn','Pil ölçümü','ESP32 VN pini ↔ 100k ve 27k direncin birleştiği nokta');
+
+const PINS=[]; // {x,z,y,net,txt,al,dx,dz}
+function P(x,z,net,txt,al,dx,dz,y){PINS.push({x,z,y:y||9,net,txt,al,dx,dz})}
+
+// ---------- ESP32 (U1)
+const EL=[['EN'],['VP','vp','şarj algılama dirençleri'],['VN','vn','pil ölçüm dirençleri'],['D34','d34','Sol IR alıcı OUT ⬆'],['D35','d35','Sağ IR alıcı OUT ⬆'],['D32','d32','Sol motor sarı ⬇'],['D33','d33','Sol motor yeşil ⬇'],['D25','d25','Sol sürücü RPWM ⬇'],['D26','d26','Sol sürücü LPWM ⬇'],['D27','d27','Sağ sürücü RPWM ⬇'],['D14','d14','Sağ sürücü LPWM ⬇'],['D12'],['D13'],['GND','gnd5','Regülatör OUT−'],['VIN','v5','Regülatör OUT+ (5 V)']];
+const ER=[['D23','d23','IMU INT ⬇ (isteğe bağlı)'],['D22','d22','IMU SCL ⬇'],['TX0'],['RX0'],['D21','d21','IMU SDA ⬇'],['D19','d19','Sağ motor yeşil ⬇'],['D18','d18','Sağ motor sarı ⬇'],['D5'],['TX2'],['RX2'],['D4','d4','Acil stop C ucu ⬆'],['D2'],['D15'],['GND','gnds','4. Wago 1. delik'],['3V3','v33','3. Wago 1. delik']];
+const EX=110, PIT=5.6;
+EL.forEach((p,i)=>{const z=-39+i*PIT; P(EX-11,z,p[1]||'nc',(p[1]?'<b>'+p[0]+'</b> → '+p[2]:p[0]),'l',-(p[1]?22:4),0)});
+ER.forEach((p,i)=>{const z=-39+i*PIT; P(EX+11,z,p[1]||'nc',(p[1]?'<b>'+p[0]+'</b> → '+p[2]:p[0]),'r',(p[1]?22:4),0)});
+
+// ---------- Wagos
+const WAGO=[
+ ['1. Wago','12V','v12',-25,-78,['Anahtar çıkışı','Sol sürücü B+ ⬇','Sağ sürücü B+ ⬇','2A sigorta → Regülatör IN+','Voltmetre V+ ⬆ + 100k direnç']],
+ ['2. Wago','GND','gndp',-25,-26,['Pil − ⬇ + Şarj modülü OUT−','Sol sürücü B− ⬇','Sağ sürücü B− ⬇','Regülatör IN−','Voltmetre GND ⬆ + 27k direnç']],
+ ['3. Wago','3.3V','v33',-25,26,['ESP32 3V3','Sol + Sağ sürücü VCC ⬇','Sol + Sağ motor mavi ⬇','IMU VCC ⬇','Sol + Sağ IR alıcı VS ⬆']],
+ ['4. Wago','GND','gnds',-25,78,['ESP32 GND','Sol + Sağ sürücü GND ⬇ + 10k direnç','Sol + Sağ motor siyah ⬇','IMU GND ⬇','Sol + Sağ IR alıcı GND ⬆']],
+];
+WAGO.forEach(w=>{w[5].forEach((t,i)=>{const z=w[4]-18+i*9;
+  P(w[3]-8,z,w[2],'<b>'+(i+1)+'. delik</b> '+t,'l',-10,0,12)})});
+
+// ---------- LM2596 (U2)
+P(83,70,'v12','<b>IN+</b> ← 2A sigorta ← 1. Wago 4. delik','l',-14,-4);
+P(83,80,'gndp','<b>IN−</b> → 2. Wago 4. delik','l',-14,4);
+P(128,70,'v5','<b>OUT+</b> → ESP32 VIN','r',10,-4);
+P(128,80,'gnd5','<b>OUT−</b> → ESP32 GND (VIN yanındaki)','r',10,4);
+// ---------- A0831 (U8)
+P(-175,-50,'dock','<b>IN+</b> ⬆ pogo pin + ve 10k direnç','vu',0,-10);
+P(-163,-50,'dock','<b>IN−</b> ⬆ pogo pin − ve 18k direnç','vu',0,-10);
+P(-145,-50,'vp','iki direncin birleştiği yer → ESP32 VP','vu',0,-10);
+P(-175,-22,'batt','<b>OUT+</b> ← 5A sigorta ← lehim noktası','v',0,8);
+P(-145,-22,'gndp','<b>OUT−</b> → 2. Wago 1. delik','v',0,8);
+// ---------- power chain
+P(-198,40,'batt','<b>Lehim noktası</b>: pil + ⬇, 7.5A ve 5A sigorta','v',0,6);
+P(-187,40,'batt','<b>7.5A sigorta</b> → anahtar → 1. Wago 1. delik','v',0,6);
+// ---------- EN splice & divider C
+P(20,-84,'en','<b>EN birleşimi</b>: 4 EN kablosu ⬇ + acil stop ⬆ + 10k direnç','r',6,0);
+P(20,-98,'vn','<b>Pil ölçüm birleşimi</b>: 100k + 27k direnç + ESP32 VN','r',6,0);
+
+// ---------- scene
+const view=document.getElementById('view'), labelsEl=document.getElementById('labels');
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+view.insertBefore(renderer.domElement,labelsEl);
+const lr=new THREE.CSS2DRenderer(); lr.domElement.style.position='absolute'; lr.domElement.style.inset='0'; lr.domElement.style.pointerEvents='none';
+labelsEl.appendChild(lr.domElement);
+const scene=new THREE.Scene();
+const cam=new THREE.OrthographicCamera(-1,1,1,-1,-1000,2000);
+cam.up.set(0,0,-1);
+const ctr=new THREE.OrbitControls(cam,renderer.domElement);
+ctr.enableDamping=true; ctr.screenSpacePanning=true;
+scene.add(new THREE.AmbientLight(0xffffff,.75));
+const dl=new THREE.DirectionalLight(0xffffff,.55); dl.position.set(-80,200,120); scene.add(dl);
+const css=getComputedStyle(document.documentElement);
+function boxM(w,h,d,c,x,y,z,o){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial(Object.assign({color:c},o||{})));m.position.set(x,y+h/2,z);scene.add(m);return m}
+function text(x,z,t,y){const d=document.createElement('div');d.className='L t';d.innerHTML='<span>'+t+'</span>';const o=new THREE.CSS2DObject(d);o.position.set(x,y||14,z);scene.add(o)}
+// plate
+const plate=boxM(370,4,210,new THREE.Color(css.getPropertyValue('--plate').trim()||'#d9b98a'),-20,-4,0);
+// holes for cables
+function hole(x,z,t){const r=new THREE.Mesh(new THREE.RingGeometry(5,8,32),new THREE.MeshBasicMaterial({color:0x333333,side:THREE.DoubleSide}));r.rotation.x=-Math.PI/2;r.position.set(x,0.3,z);scene.add(r);text(x,z+14,t,2)}
+
+// ESP32 + shield
+boxM(64,3,104,0x2f6b45,EX,0,-1); boxM(28,5,90,0x1b1d22,EX,3,-1); boxM(16,3,16,0x9aa0a6,EX,8,-28); boxM(8,3,6,0xb0b6bc,EX,3,46);
+text(EX,-60,'ESP32 (shield üstünde)');
+// LM2596
+boxM(46,6,22,0x1f4fa8,105,0,75); boxM(10,8,10,0x777777,96,6,75);
+text(105,96,'Regülatör (LM2596)');
+// A0831
+boxM(40,5,30,0x2a3a8a,-160,0,-36); text(-160,-36,'<span style="color:#fff">Şarj modülü</span>',9);
+// Wagos
+WAGO.forEach(w=>{boxM(15,12,44,0xe8e8e2,w[3],0,w[4],{transparent:true,opacity:.92});for(let i=0;i<5;i++){boxM(9,4,5.6,0xf08c1a,w[3]+1,12,w[4]-18+i*9)}
+  text(w[3]+28,w[4],w[0]+'<br>('+w[1]+')',14)});
+// fuses
+boxM(8,6,10,0xc62828,-187,0,32); boxM(10,6,8,0xc62828,-192,0,-12); boxM(12,5,7,0xc62828,40,0,56);
+text(-192,-21,'5A sigorta',8); text(40,46,'2A sigorta',8); 
+// pins
+const pickers=[], items=[];
+PINS.forEach(p=>{
+  const c=new THREE.Color(COL[p.net]||NETS[p.net]&&COL[NETS[p.net].grp]||'#2f74d0');
+  const s=new THREE.Mesh(new THREE.CylinderGeometry(1.6,1.6,3,12),new THREE.MeshBasicMaterial({color:c}));
+  s.position.set(p.x,p.y,p.z); scene.add(s);
+  const end=new THREE.Vector3(p.x+p.dx,p.y,p.z+p.dz);
+  const g=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p.x,p.y,p.z),end]);
+  const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:c})); scene.add(l);
+  const d=document.createElement('div'); d.className='L '+p.al;
+  const hex='#'+c.getHexString(); d.style.setProperty('--c',hex);
+  d.innerHTML='<span>'+p.txt+'</span>';
+  const o=new THREE.CSS2DObject(d); o.position.copy(end); scene.add(o);
+  const it={p,s,l,d,hex}; items.push(it); s.userData.it=it; pickers.push(s);
+  if(p.net!=='nc') d.firstChild.addEventListener('click',e=>{e.stopPropagation();select(p.net)});
+  else d.firstChild.style.borderStyle='dashed';
+});
+function colorOf(id){return COL[id]||(NETS[id]&&NETS[id].grp==='sig'?(id.startsWith('d2')&&['d25','d26','d27'].includes(id)||id==='d14'?COL.pwm:['d32','d33','d18','d19'].includes(id)?COL.enc:['d21','d22','d23'].includes(id)?COL.i2c:['d34','d35'].includes(id)?COL.ir:['d4','en'].includes(id)?COL.en:COL.sen):'#888')}
+// recolor signals
+items.forEach(it=>{if(NETS[it.p.net]&&NETS[it.p.net].grp==='sig'){const c=new THREE.Color(colorOf(it.p.net));it.s.material.color=c;it.l.material.color=c;it.d.style.setProperty('--c','#'+c.getHexString())}});
+
+let sel=null, filt='all';
+function apply(){items.forEach(it=>{const n=NETS[it.p.net];const g=n?n.grp:'nc';
+  const inF=filt==='all'||g===filt; const on=sel?it.p.net===sel:inF;
+  it.d.classList.toggle('dim',!on); it.d.classList.toggle('hi',!!sel&&it.p.net===sel);
+  it.s.material.transparent=it.l.material.transparent=true; it.s.material.opacity=it.l.material.opacity=on?1:.15;})}
+function select(id){sel=(sel===id)?null:id; apply(); const n=NETS[id]; const info=document.getElementById('info');
+  if(!sel){info.className='note';info.textContent='Bir etikete tıkla.';return}
+  const here=items.filter(i=>i.p.net===id).map(i=>'<li>'+i.p.txt.replace(/<\/?b>/g,'')+'</li>').join('');
+  info.className=''; info.innerHTML='<div class="net" style="color:'+colorOf(id)+'">'+n.name+'</div><div class="note">'+n.desc+'</div><div style="margin-top:8px;font-weight:600">Orta kattaki uçlar</div><ul>'+here+'</ul>'}
+document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filt=b.dataset.f;sel=null;document.querySelectorAll('[data-f]').forEach(x=>x.classList.toggle('on',x===b));apply();document.getElementById('info').className='note';document.getElementById('info').textContent='Bir etikete tıkla.'});
+const ray=new THREE.Raycaster(), mv=new THREE.Vector2();
+renderer.domElement.addEventListener('click',e=>{const r=renderer.domElement.getBoundingClientRect();mv.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(mv,cam);const h=ray.intersectObjects(pickers)[0];if(h&&h.object.userData.it.p.net!=='nc')select(h.object.userData.it.p.net);else if(sel){sel=null;apply()}});
+// key
+document.getElementById('key').innerHTML=[['+12V / pil',COL.v12],['GND',COL.gndp],['+3V3',COL.v33],['+5V / dock',COL.v5],['PWM',COL.pwm],['Enkoder',COL.enc],['I²C / INT',COL.i2c],['IR',COL.ir],['EN / acil stop',COL.en],['Ölçüm',COL.sen],['Boş pin',COL.nc]].map(k=>'<i style="background:'+k[1]+'"></i><span>'+k[0]+'</span>').join('');
+
+// camera
+const B={x0:-212,x1:222,z0:-112,z1:112};
+function fit(){const w=view.clientWidth,h=view.clientHeight;renderer.setSize(w,h);lr.setSize(w,h);
+  const bw=B.x1-B.x0,bh=B.z1-B.z0,a=w/h;let hw,hh;if(bw/bh>a){hw=bw/2;hh=hw/a}else{hh=bh/2;hw=hh*a}
+  cam.left=-hw;cam.right=hw;cam.top=hh;cam.bottom=-hh;cam.updateProjectionMatrix()}
+function topView(){cam.position.set((B.x0+B.x1)/2,500,(B.z0+B.z1)/2+0.01);ctr.target.set((B.x0+B.x1)/2,0,(B.z0+B.z1)/2);cam.zoom=1;cam.updateProjectionMatrix();ctr.update()}
+function tiltView(){cam.position.set((B.x0+B.x1)/2,330,330);ctr.target.set((B.x0+B.x1)/2,0,0);cam.zoom=1.05;cam.updateProjectionMatrix();ctr.update()}
+document.getElementById('top').onclick=()=>{topView();document.getElementById('top').classList.add('on');document.getElementById('tilt').classList.remove('on')};
+document.getElementById('tilt').onclick=()=>{tiltView();document.getElementById('tilt').classList.add('on');document.getElementById('top').classList.remove('on')};
+window.addEventListener('resize',fit); fit(); topView(); apply();
+(function loop(){requestAnimationFrame(loop);ctr.update();renderer.render(scene,cam);lr.render(scene,cam)})();
+</script>
