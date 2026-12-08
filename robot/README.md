@@ -6,7 +6,7 @@ Harici kütüphane gerekmez (MPU6050 doğrudan register ile okunur).
 1. Kart paketi: **esp32 by Espressif** (robotta 2.0.17 ile denendi; 3.x de derlenir).
 2. `denge_robotu/denge_robotu.ino` dosyasını aç. Kart: **ESP32 Dev Module**.
 3. Tools ayarları (robotta denenmiş hali):
-   - Partition Scheme: **Huge APP (3MB No OTA/1MB SPIFFS)** (Wi-Fi + Bluetooth birlikte ~1.5 MB, varsayılan bölüme sığmaz)
+   - Partition Scheme: **Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)** (yazılım ~1.6 MB; bu bölümleme kablosuz güncellemeye izin verir. Huge APP'e dönülürse kablosuz güncelleme çalışmaz)
    - Flash Mode: **DOUT**, Flash Frequency: **40 MHz**
    - Upload Speed: **115200**
    - Erase All Flash Before Sketch Upload: Enabled ise kayıtlı ayarlar silinir, koddaki varsayılanlar geçerli olur (Bluetooth eşleşmesi de silinir, Windows'ta yeniden eşleştir).
@@ -26,6 +26,8 @@ PlatformIO kullanılırsa: `robot/` klasöründe `pio run -t upload`, sonra `pio
 | `guc.*` | Pil voltajı (VN) ve şarj algılama (VP) |
 | `iletisim.h` | USB ve Bluetooth seri portu birlikte |
 | `eldiven.*`, `GloveBytes.h` | Eldivenden ESP-NOW ile komut alma |
+| `ota.*`, `../guncelle/` | Kablosuz güncelleme: robot tarafı ve bilgisayar betiği |
+| `telefon.*` | Mobil uygulama ile BLE: 1 Hz şarj + eğim, telefondan komut, komut olayları |
 | `denge_robotu.ino` | Kontrol döngüleri, testler, seri komutlar, BOOT tuşu ve LED |
 
 ## İlk açılış: test sırası
@@ -70,11 +72,11 @@ Eldiven kodu: `eldiven/Eldiven_v2`. Protokol dosyası `GloveBytes.h` iki tarafta
 - Eldiven saniyede 50 kez 3 baytlık paket gönderir: komut (DUR/ILERI/GERI/SOL/SAG) + el eğimi.
 - Robot sadece eldivenin MAC adresinden (`eldiven.cpp`, `ELDIVEN_MAC`) gelen paketleri kabul eder. Eldivenin kodundaki `ROBOT_MAC`, robotun `durum` komutunda yazan MAC ile aynı olmalı.
 - Komutlar sadece robot dengedeyken etkilidir. En büyük hızlar: ILERI/GERI `el_hiz` (tur/s), SOL/SAG `el_donus` (tekerlek hız farkı, tur/s). İkisi de rampalı başlar ve biter.
-- Eldivenden 0.3 s paket gelmezse robot durur ve dengede kalır.
-- **Bilinen sorun:** Bilgisayar robota Bluetooth ile bağlıyken ESP-NOW paketlerinin yarısı kayboluyor (aynı anten). Eldiven denemesinde Bluetooth seri ekranını kapat. Düzeltme planı: zaman aşımını 1 s yapmak ve ölçülü hareketi kısa kopmalarda iptal etmemek.
+- Eldivenden 1 s paket gelmezse robot durur ve dengede kalır (Bluetooth açıkken kısa kopmalar ölçülü hareketi kesmesin diye 1 s).
+- Bilgisayar robota Bluetooth ile bağlıyken ESP-NOW paketlerinin bir kısmı kaybolur (aynı anten). 1 s zaman aşımı bu kısa kopmaları tolere eder.
 - Eldiven paket gönderdiği sürece USB/Bluetooth'tan gelen `hiz` komutu yok sayılır.
 - `eldiven` komutu: bağlantı, son komut ve paket sayısı.
-- Wi-Fi + Bluetooth birlikte büyük yer kaplar: Arduino IDE'de **Tools → Partition Scheme → "Huge APP (3MB No OTA/1MB SPIFFS)"** seç.
+- Wi-Fi + Bluetooth birlikte büyük yer kaplar: Arduino IDE'de **Tools → Partition Scheme → "Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)"** seç.
 
 ### Ölçülü hareket (şartname Ö2)
 `el_mod = 1` (varsayılan): eldivenle verilen her komut tek bir ölçülü hareket yapar, robot sonra kendisi dengede durur.
@@ -85,6 +87,31 @@ Eldiven kodu: `eldiven/Eldiven_v2`. Protokol dosyası `GloveBytes.h` iki tarafta
 - Kalibrasyon: `git 0.5` yaz, gerçekte gidilen yolu ölç → `set teker_cap <eski × gerçek / 0.5>`. Sonra `don 90`, gerçek açıyı ölç → `set iz <eski × 90 / gerçek>`. En sonda `kaydet`.
 - Ö1 için 1 m: `git 1` ya da eldivenle iki kez İLERİ.
 - `el_mod = 0`: eski sürekli kip (el eğik kaldıkça gider, hız eğimle orantılı).
+
+## Mobil uygulama (BLE)
+Uygulama: `CDTP_ARA_PROJE` (Flutter). Protokol oradaki `uygulama.md` 3. bölümle aynı (v1), uygulamada değişiklik gerekmez.
+- Robot BLE'de **CDTP-ROBOT** adıyla reklam yapar (Bluetooth seri port **CDTP_Denge** de açık kalır).
+- **Telemetri, 1 Hz:** eğim IMU'dan (`aci - ofset`, derece × 100), pil yüzdesi ve mV (bölücü bağlı değilken 0), şarjda, motor açık, hata (devrik ya da IMU yok).
+- **Telefon komutları:** eldivenle aynı kodlar (0 DUR, 1 İLERİ, 2 GERİ, 3 SOL, 4 SAĞ) ve aynı ölçülü hareket (`adim_m`, `donus_der`). DUR süren hareketi keser, robot dengede kalır.
+- **Öncelik:** eldiven paket gönderdiği sürece (son 1 s) telefon komutları **reddedilir** (DUR dahil) ve uygulamaya `reddedildi` olarak bildirilir. Eldiven susunca telefon dinlenir. Eldiven bağlanınca telefonun başlattığı hareket iptal edilir.
+- Telefon bağlantısı koparsa ve son telefon komutu hareketse robot durur (dengede kalır).
+- Eldiven komutları da uygulamaya `KOMUT_OLAYI` olarak gider; gecikme alanı = paketin robota gelişinden işlenmesine kadar geçen süre (ms).
+- `telefon` komutu: bağlantı, gelen komut sayısı, son komut olayı.
+- BLE de aynı anteni kullanır: eldiven denemesinde paket kaybı artarsa önce Bluetooth seri ekranını kapat.
+
+## Kablosuz güncelleme (kablo takmadan yeni yazılım yükleme)
+Yeni yazılım robota Bluetooth seri porttan gönderilir. Bilgisayarda ek program gerekmez (Windows PowerShell).
+1. Arduino IDE'de `denge_robotu.ino` açıkken Partition Scheme'in **Minimal SPIFFS (… with OTA)** olduğundan emin ol.
+2. **Sketch → Export Compiled Binary**. `denge_robotu/build/…/denge_robotu.ino.bin` oluşur.
+3. Robot **durmuş** olsun (motorlar kapalı, `dur`). Robotun Bluetooth'u bilgisayarla eşleşmiş olsun.
+4. Arduino IDE'de robotun Bluetooth portuna (COM6) bağlı Seri Port Ekranı açıksa **kapat**.
+5. `robot/guncelle/robot_guncelle.bat` dosyasına çift tıkla. Port farklıysa: `robot_guncelle.bat COM7`.
+6. Yaklaşık 2–4 dakika sürer. "BASARILI" yazınca robot yeniden başlar. Açılışta robotu hareketsiz tut.
+
+- Bağlantı koparsa ya da veri bozulursa (MD5 tutmazsa) yeni yazılım etkin olmaz, robot eski yazılımla çalışmaya devam eder. Tekrar denemek yeterli.
+- Robot dengedeyken güncelleme reddedilir.
+- Aynı yöntem USB'den de çalışır: `robot_guncelle.bat COM5`.
+- Ayarlar (PID, ölü bölge, teker ölçüleri) ve Bluetooth eşleşmesi güncellemede silinmez.
 
 ## Kablosuz kullanım (USB takılı değilken)
 - Regülatörün 5V kablosu ESP'nin **5V** pinine takılı olmalı.
@@ -102,4 +129,4 @@ Eldiven kodu: `eldiven/Eldiven_v2`. Protokol dosyası `GloveBytes.h` iki tarafta
 - Sadece USB ile çalışırken pil ölçümü anlamsızdır; PWM ölçeklemesi kapalı kalır.
 
 ## Henüz yok
-IR alıcılarla şarj istasyonu bulma, mobil uygulamaya 1 Hz şarj/eğim verisi, pil ölçümü (bölücü bağlı değil), kablosuz (OTA) güncelleme, IMU INT kullanımı.
+IR alıcılarla şarj istasyonu bulma, pil ölçümü (bölücü bağlı değil), IMU INT kullanımı.

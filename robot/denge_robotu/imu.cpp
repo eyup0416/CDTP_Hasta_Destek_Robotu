@@ -2,6 +2,7 @@
 #include "config.h"
 #include "ayarlar.h"
 #include <Wire.h>
+#include <Preferences.h>
 
 static const uint8_t ADR = 0x68;           // AD0 boş -> 0x68
 static const float GYRO_OLCEK = 65.5f;     // ±500 °/s
@@ -94,6 +95,62 @@ bool imuGyroKalibre(int ornek) {
 }
 
 float imuGyroBias() { return yEkseni() ? gyroBiasX : gyroBiasY; }
+
+void imuBiasKaydet() {
+  Preferences p;
+  if (!p.begin("imu", false)) return;
+  p.putFloat("bias_x", gyroBiasX);
+  p.putFloat("bias_y", gyroBiasY);
+  p.end();
+}
+
+bool imuBiasYukle() {
+  Preferences p;
+  if (!p.begin("imu", true)) return false;
+  bool var = p.isKey("bias_x") && p.isKey("bias_y");
+  if (var) {
+    gyroBiasX = p.getFloat("bias_x", 0.0f);
+    gyroBiasY = p.getFloat("bias_y", 0.0f);
+  }
+  p.end();
+  return var;
+}
+
+// 1 saniyelik pencere (200 okuma). Durgunluk ölçütleri:
+//   ileri eksendeki gyro titreşimi (std) < TAKIP_STD derece/s
+//   ivmeölçer açısının pencere içindeki değişimi < TAKIP_ACI derece (yavaş ve düzgün dönüşü de yakalar)
+static const int TAKIP_PENCERE = 200;
+static const float TAKIP_STD = 0.6f;
+static const float TAKIP_ACI = 0.6f;
+static double tkX = 0, tkY = 0, tkKare = 0;
+static float tkAciMin = 1e9f, tkAciMax = -1e9f;
+static int tkN = 0;
+
+bool imuBiasTakip(float& eski, float& yeni) {
+  float gx = ham[4] / GYRO_OLCEK, gy = ham[5] / GYRO_OLCEK;
+  float g = yEkseni() ? gx : gy;
+  float aci = (yEkseni() ? atan2f(-(float)ham[1], ham[2]) : atan2f(-(float)ham[0], ham[2])) * RAD_TO_DEG;
+  tkX += gx;
+  tkY += gy;
+  tkKare += (double)g * g;
+  tkAciMin = fminf(tkAciMin, aci);
+  tkAciMax = fmaxf(tkAciMax, aci);
+  if (++tkN < TAKIP_PENCERE) return false;
+  float ortX = tkX / tkN, ortY = tkY / tkN;
+  float ort = yEkseni() ? ortX : ortY;
+  float std = sqrt(fmax(0.0, tkKare / tkN - (double)ort * ort));
+  bool durgun = std < TAKIP_STD && (tkAciMax - tkAciMin) < TAKIP_ACI;
+  tkX = tkY = tkKare = 0;
+  tkAciMin = 1e9f;
+  tkAciMax = -1e9f;
+  tkN = 0;
+  if (!durgun) return false;
+  eski = imuGyroBias();
+  gyroBiasX = ortX;
+  gyroBiasY = ortY;
+  yeni = imuGyroBias();
+  return true;
+}
 
 void imuSonHam(int16_t out[7]) {
   for (int i = 0; i < 7; i++) out[i] = ham[i];

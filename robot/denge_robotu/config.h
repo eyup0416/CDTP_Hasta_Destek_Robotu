@@ -38,14 +38,21 @@ constexpr float DT = IC_DONGU_US / 1e6f;
 
 // ---------------- Güvenlik ----------------
 constexpr float DEVRILME_ACISI = 40.0f;          // derece; geçerse motorlar kesilir
-constexpr float BASLAMA_ACISI = 10.0f;           // "basla" ancak bu açının içindeyken kabul edilir
+constexpr float BASLAMA_ACISI = 20.0f;           // "basla" ancak bu açının içindeyken kabul edilir (şartname Ö1: ±10° den başlama)
 constexpr uint32_t KOMUT_ZAMAN_ASIMI_MS = 1000;  // hız komutu gelmezse hedef 0'a döner, denge sürer
 constexpr float HIZ_IVME = 2.0f;                 // hedef hız rampası, tur/s²
 constexpr float DONUS_IVME = 1.0f;               // hedef dönüş rampası, tur/s²
-constexpr uint32_t ELDIVEN_ZAMAN_ASIMI_MS = 300; // eldivenden bu kadar süre paket gelmezse dur
+constexpr uint32_t ELDIVEN_ZAMAN_ASIMI_MS = 1000; // eldivenden bu kadar süre paket gelmezse dur (Bluetooth açıkken kısa kopmalar olur)
 
 // ---------------- Ölçüm ----------------
 constexpr float PIL_BOLUCU = (100.0f + 27.0f) / 27.0f;   // 12.6 V -> 2.68 V
 constexpr float SARJ_BOLUCU = (10.0f + 18.0f) / 18.0f;   // 5 V -> 3.2 V (ADC ~3.1 V'ta doyar)
 constexpr float NOMINAL_VOLTAJ = 12.0f;                  // PWM bu voltaja göre ölçeklenir
 constexpr float SARJ_ESIGI = 3.5f;                       // pogo pinde bundan fazlası = şarjda
+constexpr float PIL_BOS_VOLTAJ = 9.0f;                   // 3S Li-ion: %0 (hücre başı 3.0 V)
+constexpr float PIL_DOLU_VOLTAJ = 12.6f;                 // 3S Li-ion: %100 (hücre başı 4.2 V)
+
+// ---------------- Kablosuz ----------------
+constexpr const char* BT_ADI = "CDTP_Denge";    // Bluetooth seri port (bilgisayardan izleme ve ayar)
+constexpr const char* BLE_ADI = "CDTP-ROBOT";   // mobil uygulamanın aradığı BLE adı (uygulama.md 3)
+constexpr uint32_t TELEFON_TELEMETRI_MS = 200;  // telemetri değerlerinin güncellenme aralığı (gönderim 1 Hz)

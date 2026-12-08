@@ -4,6 +4,8 @@
 // Kontrol: tümleyici filtre (200 Hz) -> açı PID (200 Hz) <- hız PI (50 Hz)
 //          yön PI (50 Hz), ölü bölge telafisi, PWM pil voltajıyla ölçeklenir.
 // Güvenlik: 40° üstü motorlar kesilir; 1 s hız komutu gelmezse hedef hız 0 olur.
+// Komut kaynağı: eldiven paket gönderdiği sürece eldiven dinlenir, telefon (BLE) komutları reddedilir.
+//                Eldiven kapalıyken telefon dinlenir. Telefona 1 Hz şarj ve IMU eğimi gider.
 
 #include "config.h"
 #include "ayarlar.h"
@@ -13,6 +15,8 @@
 #include "guc.h"
 #include "iletisim.h"
 #include "eldiven.h"
+#include "telefon.h"
+#include "ota.h"
 
 Iletisim Log;  // USB + Bluetooth
 
@@ -32,6 +36,7 @@ float aIntegral = 0, vIntegral = 0, tIntegral = 0;
 float vSol = 0, vSag = 0; // tekerlek hızları, tur/s (ileri +)
 int32_t oncekiSol = 0, oncekiSag = 0;
 float hedefHiz = 0, hedefDonus = 0, rampHiz = 0, rampDonus = 0;
+bool durusHizli = false;  // DUR sonrası hız rampası iki kat hızlı iner (hedef hız 0'a ulaşınca kapanır)
 bool eldivenKontrolde = false;
 
 // Ölçülü hareket: bir komut = belli mesafe ya da açı, sonra dengede dur
@@ -56,7 +61,7 @@ int32_t testBasSol = 0, testBasSag = 0;
 
 // ================================================================
 void setup() {
-  Log.begin("CDTP_Denge");
+  Log.begin(BT_ADI);
   motorBaslat();            // EN kapalı başlar
   pinMode(PIN_DUGME, INPUT_PULLUP);
   pinMode(PIN_LED, OUTPUT);
@@ -73,17 +78,30 @@ void setup() {
     Log.println(F("UYARI: IMU cevap vermiyor. 'i2c' ile tara. Denge baslatilamaz."));
   } else {
     Log.printf("IMU kimligi: 0x%02X\n", imuKimlik());
+    // Açılış kalibrasyonu: robot kıpırdıyorsa 5 kez dener. Hiçbiri temiz değilse kayıtlı sapma kullanılır.
+    // Her durumda robot dengede değilken sapma arka planda takip edilir (imuBiasTakip), yani robot
+    // 1 saniye hareketsiz kalınca kendiliğinden düzelir.
     Log.println(F("Gyro kalibrasyonu: robotu 2 saniye kipirdatma..."));
-    if (!imuGyroKalibre(400)) Log.println(F("UYARI: kalibrasyonda hareket vardi. Robot dururken 'kalib' yaz."));
+    bool temiz = false;
+    for (int deneme = 0; deneme < 5 && !temiz; deneme++) {
+      temiz = imuGyroKalibre(400);
+      if (!temiz) Log.println(F("  hareket var, tekrar deneniyor..."));
+    }
+    if (temiz) imuBiasKaydet();
+    else if (imuBiasYukle()) Log.println(F("UYARI: robot hep hareketliydi, kayitli gyro sapmasi kullaniliyor."));
+    else Log.println(F("UYARI: kalibrasyon temiz degil. Robot 1 s hareketsiz kalinca kendisi duzeltir."));
     Log.printf("Gyro sapmasi: %.3f derece/s\n", imuGyroBias());
   }
   if (eldivenBaslat()) Log.println(F("ESP-NOW acik: eldiven komutlari dinleniyor."));
   else Log.println(F("UYARI: ESP-NOW baslatilamadi, eldiven calismaz."));
   eldivenDurum(Log);
+  if (telefonBaslat(BLE_ADI)) Log.printf("BLE acik: mobil uygulama '%s' adiyla bulur.\n", BLE_ADI);
+  else Log.println(F("UYARI: BLE baslatilamadi, mobil uygulama baglanamaz."));
+  telefonKomutFonksiyonu(telefonKomutu);
   oncekiSol = enkSol();
   oncekiSag = enkSag();
   Log.printf("Pil: %.2f V\n", pilVoltaji());
-  Log.println(F("Bluetooth adi: CDTP_Denge"));
+  Log.printf("Bluetooth adi: %s\n", BT_ADI);
   Log.println(F("Komutlar icin: yardim"));
   sonTikUs = micros();
 }
@@ -100,7 +118,9 @@ void loop() {
     testAdimi();
     dugmeVeLed();
     if (telemetri && tik % 10 == 0) telemetriYaz();
+    if (tik % (TELEFON_TELEMETRI_MS * 1000 / IC_DONGU_US) == 0) telefonTelemetriYaz();
   }
+  telefonGuncelle();  // telefon komutları ve 1 Hz telemetri gönderimi (bloklamaz)
 }
 
 // ================================================================
@@ -118,6 +138,12 @@ void kontrolAdimi() {
     return;
   }
   aciHizi = hiz;
+  // Dengede değilken gyro sapmasını takip et (robot hareketsizse 1 saniyede bir günceller)
+  if (durum != DENGE && test == T_YOK) {
+    float eskiB, yeniB;
+    if (imuBiasTakip(eskiB, yeniB) && fabsf(yeniB - eskiB) > 0.3f)
+      Log.printf("Gyro sapmasi duzeltildi: %.2f -> %.2f derece/s\n", eskiB, yeniB);
+  }
   if (!aciHazir) {
     aci = ivmeAci;
     aciHazir = true;
@@ -163,10 +189,20 @@ void disDongu() {
 
   // Eldiven: paket geliyorsa komutu o belirler (USB/Bluetooth 'hiz' komutunun yerine geçer)
   if (eldivenAktif(ELDIVEN_ZAMAN_ASIMI_MS)) {
+    if (!eldivenKontrolde) {
+      // Eldiven açıldı: bundan sonra telefon dinlenmez, telefonun başlattığı hareket iptal
+      Log.println(F("Eldiven baglandi: telefon komutlari dinlenmiyor."));
+      hareketIptal();
+    }
     Command k = eldivenKomut();
     static Command oncekiK = Command::Stop;
     if (k != oncekiK) {
       Log.printf("Eldiven komutu: %s\n", commandText(k));
+      // Telefona komut olayı: gecikme = paketin gelişinden işlenmesine kadar geçen süre (ms)
+      uint8_t sonuc = (k == Command::Stop || durum == DENGE) ? SONUC_UYGULANDI : SONUC_REDDEDILDI;
+      uint32_t yas = eldivenPaketYasi();
+      uint16_t gecikme = yas < GECIKME_BILINMIYOR ? (uint16_t)yas : GECIKME_BILINMIYOR - 1;
+      telefonKomutOlayi(static_cast<uint8_t>(k), KAYNAK_ELDIVEN, sonuc, gecikme);
       // Ölçülü kipte yalnız komutun başladığı an hareket başlar (el eğik kalsa da tekrarlamaz).
       // El düzelince (DUR) süren hareket kesilmez: robot mesafeyi/açıyı tamamlayıp kendisi durur.
       if (A.el_mod > 0.5f && durum == DENGE) {
@@ -191,7 +227,7 @@ void disDongu() {
     sonKomutMs = millis();
     eldivenKontrolde = true;
   } else if (eldivenKontrolde) {
-    Log.println(F("Eldiven baglantisi koptu: duruyor."));
+    Log.println(F("Eldiven baglantisi koptu: duruyor. Telefon komutlari dinleniyor."));
     hareketIptal();
     hedefHiz = 0;  // eldiven sustu: dur ama dengede kal
     hedefDonus = 0;
@@ -205,9 +241,10 @@ void disDongu() {
     hedefHiz = 0;
     hedefDonus = 0;
   }
-  float adim = HIZ_IVME * dt;
+  if (durusHizli && fabsf(rampHiz) < 0.01f && fabsf(rampDonus) < 0.01f) durusHizli = false;
+  float adim = HIZ_IVME * (durusHizli ? 2.0f : 1.0f) * dt;
   rampHiz += constrain(hedefHiz - rampHiz, -adim, adim);
-  float adimD = DONUS_IVME * dt;
+  float adimD = DONUS_IVME * (durusHizli ? 2.0f : 1.0f) * dt;
   rampDonus += constrain(hedefDonus - rampDonus, -adimD, adimD);
 
   if (durum != DENGE) {
@@ -287,6 +324,12 @@ void hareketIptal() {
   hareket = H_YOK;
   hedefHiz = 0;
   hedefDonus = 0;
+  // Konum hafızasını sıfırla: robot geride kaldığı yolu tamamlamaya çalışmasın, olduğu yerde dursun.
+  // (Hız döngüsünün integrali = hedef konuma göre geride kalınan yol. Sıfırlanmazsa DUR'dan sonra
+  //  robot bir süre daha gidiyordu.)
+  vIntegral = 0;
+  tIntegral = 0;
+  durusHizli = true;
 }
 
 // 50 Hz: kalan yola göre hız; hedefe yaklaşınca yavaşla, gelince dur
@@ -310,6 +353,48 @@ void hareketAdimi() {
   float v = constrain(sqrtf(2.0f * A.yavas_ivme * fabsf(kalan)), 0.08f, enBuyuk);
   if (hareket == H_DUZ) { hedefHiz = isaret * v; hedefDonus = 0; }
   else { hedefDonus = isaret * v; hedefHiz = 0; }
+}
+
+// ---------------- Telefon (BLE) ----------------
+// Telefondan gelen komut (telefonGuncelle() içinden, ana döngüde çağrılır).
+// Eldivenle aynı kodlar ve aynı ölçülü hareket: İLERİ/GERİ adim_m, SOL/SAĞ donus_der, DUR hareketi keser.
+// Eldiven paket gönderdiği sürece telefon dinlenmez: komut reddedilir (DUR dahil).
+void telefonKomutu(uint8_t komut) {
+  Command k = static_cast<Command>(komut);
+  if (eldivenAktif(ELDIVEN_ZAMAN_ASIMI_MS)) {
+    Log.printf("Telefon komutu %s reddedildi: eldiven acik.\n", commandText(k));
+    telefonKomutOlayi(komut, KAYNAK_TELEFON, SONUC_REDDEDILDI);
+    return;
+  }
+  Log.printf("Telefon komutu: %s\n", commandText(k));
+  if (k == Command::Stop) {
+    hareketIptal();
+    telefonKomutOlayi(komut, KAYNAK_TELEFON, SONUC_UYGULANDI);
+    return;
+  }
+  if (durum != DENGE) {
+    Log.println(F("Once dengeyi baslat."));
+    telefonKomutOlayi(komut, KAYNAK_TELEFON, SONUC_REDDEDILDI);
+    return;
+  }
+  if (k == Command::Forward) hareketBaslat(H_DUZ, A.adim_m);
+  else if (k == Command::Backward) hareketBaslat(H_DUZ, -A.adim_m);
+  else if (k == Command::Left) hareketBaslat(H_DONUS, A.donus_der);
+  else if (k == Command::Right) hareketBaslat(H_DONUS, -A.donus_der);
+  telefonKomutOlayi(komut, KAYNAK_TELEFON, SONUC_UYGULANDI);
+}
+
+// Telefona giden değerler. Eğim IMU'dan (tümleyici filtre, ofset çıkarılmış), derece x 100.
+// Pil bölücüsü bağlı değilken (ölçüm 8 V altı) yüzde ve mV 0 gider: uygulama 0'ı "bilinmiyor" sayar.
+void telefonTelemetriYaz() {
+  float v = pilVoltaji();
+  bool pilVar = v >= 8.0f;
+  float oran = constrain((v - PIL_BOS_VOLTAJ) / (PIL_DOLU_VOLTAJ - PIL_BOS_VOLTAJ), 0.0f, 1.0f);
+  uint8_t yuzde = pilVar ? (uint8_t)lroundf(oran * 100.0f) : 0;
+  uint16_t mv = pilVar ? (uint16_t)lroundf(v * 1000.0f) : 0;
+  int16_t egim = (int16_t)constrain(lroundf((aci - A.ofset) * 100.0f), -32768L, 32767L);
+  bool hata = !imuVar || durum == DEVRIK;
+  telefonTelemetri(yuzde, sarjda(), imuVar ? egim : 0, mv, motorEtkinMi(), hata);
 }
 
 // Kablosuz kullanım: BOOT tuşu başlat/durdur, mavi LED durum.
@@ -501,10 +586,24 @@ void komutIsle(char* s) {
     Log.println(F("Varsayilanlar yuklendi (kalici olmasi icin: kaydet)."));
   } else if (!strcmp(k, "i2c")) i2cTara(Log);
   else if (!strcmp(k, "eldiven")) eldivenDurum(Log);
+  else if (!strcmp(k, "telefon")) telefonDurum(Log);
+  else if (!strcmp(k, "guncelle")) {
+    // Kablosuz güncelleme: robot/guncelle/robot_guncelle.bat gönderir
+    if (!a1 || !a2) { Log.println(F("guncelle <boyut> <md5>  (bilgisayardan robot_guncelle.bat ile)")); return; }
+    if (durum == DENGE) { Log.println(F("OTA HATA once robotu durdur (dur)")); return; }
+    hareketIptal();
+    motorDurdur();
+    telemetri = false;
+    Log.println(F("Kablosuz guncelleme basliyor, motorlar kapali."));
+    if (!otaCalistir(Log.kaynak(), strtoul(a1, NULL, 10), a2))
+      Log.println(F("Guncelleme yapilmadi, eski yazilim calisiyor."));
+    sonTikUs = micros();
+  }
   else if (!strcmp(k, "kalib")) {
     if (durum == DENGE) { Log.println(F("Once 'dur' yaz.")); return; }
     Log.println(F("Kipirdatma..."));
     bool ok = imuGyroKalibre(400);
+    if (ok) imuBiasKaydet();
     Log.printf("Gyro sapmasi: %.3f derece/s %s\n", imuGyroBias(), ok ? "" : "(UYARI: hareket vardi)");
   } else if (!strcmp(k, "ofset")) {
     A.ofset = aci;
@@ -517,6 +616,8 @@ void yardim() {
     "--- Komutlar ---\n"
     "durum                 anlik durum\n"
     "eldiven               eldiven baglantisi ve son komut\n"
+    "telefon               mobil uygulama (BLE) baglantisi ve son komut\n"
+    "guncelle <boyut> <md5> kablosuz guncelleme (robot_guncelle.bat kullanir)\n"
     "i2c                   I2C taramasi (IMU 0x68)\n"
     "test imu              aci okuma (one egince + olmali)\n"
     "test enk              enkoder sayimi (elle cevir)\n"
@@ -546,6 +647,7 @@ void durumYaz() {
   Log.printf("IMU: %s (0x%02X)  okuma hatasi: %lu  dongu gecikmesi: %lu\n", imuVar ? "var" : "YOK", imuVar ? imuKimlik() : 0,
                 (unsigned long)imuHata, (unsigned long)gecikme);
   eldivenDurum(Log);
+  telefonDurum(Log);
 }
 
 void telemetriYaz() {

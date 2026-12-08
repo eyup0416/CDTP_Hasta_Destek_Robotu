@@ -17,7 +17,7 @@ Her klasörün kendi `README.md` dosyası nasıl yükleneceğini ve kullanılaca
 
 ## Hızlı başlangıç
 
-**Robot:** Arduino IDE → `robot/denge_robotu/denge_robotu.ino` → Kart: ESP32 Dev Module, Partition Scheme: **Huge APP**, Flash Mode: DOUT → Yükle.
+**Robot:** Arduino IDE → `robot/denge_robotu/denge_robotu.ino` → Kart: ESP32 Dev Module, Partition Scheme: **Minimal SPIFFS (with OTA)**, Flash Mode: DOUT → Yükle.
 Açılışta robot yatık ve hareketsiz olsun. Dikleştir, mavi LED yanıp sönerken **BOOT tuşunu 0,3 sn basılı tut** → denge başlar.
 
 **Eldiven:** Arduino IDE → `eldiven/Eldiven_v2/Eldiven_v2.ino` → Yükle. Açılışta el düz dursun.

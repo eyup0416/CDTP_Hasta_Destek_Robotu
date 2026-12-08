@@ -11,6 +11,7 @@ class Iletisim : public Stream {
   BluetoothSerial bt;
 
   void begin(const char* btAdi) {
+    Serial.setRxBufferSize(1024);  // kablosuz güncelleme USB'den de yapılabilsin (blok 480 bayt)
     Serial.begin(115200);
     btHazir = bt.begin(btAdi);
   }
@@ -28,9 +29,12 @@ class Iletisim : public Stream {
   }
   int available() override { return Serial.available() + (btHazir ? bt.available() : 0); }
   int read() override {
-    if (Serial.available()) return Serial.read();
-    return btHazir ? bt.read() : -1;
+    if (Serial.available()) { sonKaynakBt = false; return Serial.read(); }
+    if (btHazir && bt.available()) { sonKaynakBt = true; return bt.read(); }
+    return -1;
   }
+  // Son okunan bayt hangi porttan geldiyse o (kablosuz güncelleme yalnız o porttan yürür)
+  Stream& kaynak() { return sonKaynakBt ? (Stream&)bt : (Stream&)Serial; }
   int peek() override {
     if (Serial.available()) return Serial.peek();
     return btHazir ? bt.peek() : -1;
@@ -39,6 +43,7 @@ class Iletisim : public Stream {
 
  private:
   bool btHazir = false;
+  bool sonKaynakBt = false;
 };
 
 extern Iletisim Log;

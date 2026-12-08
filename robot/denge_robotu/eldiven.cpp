@@ -72,6 +72,8 @@ bool eldivenEgim(int& x, int& y) {
   return true;
 }
 
+uint32_t eldivenPaketYasi() { return millis() - sonPaketMs; }
+
 void eldivenDurum(Stream& s) {
   uint8_t mac[6] = {0};
   esp_wifi_get_mac(WIFI_IF_STA, mac);

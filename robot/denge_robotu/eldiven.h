@@ -10,4 +10,5 @@ bool eldivenBaslat();                   // Wi-Fi STA + ESP-NOW, kanal ESPNOW_CHA
 bool eldivenAktif(uint32_t zamanAsimiMs);  // son geçerli paket bu süreden yeni mi
 Command eldivenKomut();                 // son paketin komutu (IMU geçersizse DUR)
 bool eldivenEgim(int& x, int& y);       // el eğimi (derece); geçersizse false
+uint32_t eldivenPaketYasi();            // son geçerli paketin gelişinden bu yana geçen süre (ms)
 void eldivenDurum(Stream& s);           // MAC adresleri, son paket, yaşı
